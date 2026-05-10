@@ -274,8 +274,8 @@
       transition: opacity 1.05s ease, transform 1.05s ease;
     }
 
-    .message.show { opacity: 1; transform: translateY(0) scale(1); }
-    .message.fade-out { opacity: 0; transform: translateY(-8px) scale(.99); }
+    .message.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .message.fade-out { opacity: 0; transform: translateY(-8px) scale(.99); pointer-events: none; }
 
     .line {
       display: block;
@@ -374,6 +374,7 @@
       -webkit-backdrop-filter: blur(8px);
       pointer-events: auto;
       cursor: pointer;
+      touch-action: manipulation;
       overflow: hidden;
       user-select: none;
       opacity: .98;
@@ -763,19 +764,19 @@
     const voiceClips = [
       {
         id: "voice1",
-        src: "assets/voice1.mp3",
+        src: "assets/voice1.m4a",
         text: "魔镜魔镜 告诉我，谁是世界上最爱周馨的人呢？",
         label: "第一段语音"
       },
       {
         id: "voice2",
-        src: "assets/voice2.mp3",
+        src: "assets/voice2.m4a",
         text: "当然是卓卓大宝贝啦！",
         label: "第二段语音"
       },
       {
         id: "voice3",
-        src: "assets/voice3.mp3",
+        src: "assets/voice3.m4a",
         text: "妈妈 我最爱你啦！！",
         label: "第三段语音"
       }
@@ -1240,17 +1241,30 @@
         const audio = new Audio();
         audio.src = clip.src;
         audio.preload = "auto";
+        audio.playsInline = true;
+        audio.setAttribute("playsinline", "");
+        audio.setAttribute("webkit-playsinline", "");
         audio.dataset.index = String(index);
+        audio.load();
+
+        audio.addEventListener("loadedmetadata", () => updateVoiceProgress(index));
+        audio.addEventListener("canplaythrough", () => updateVoiceProgress(index), { once: true });
         audio.addEventListener("timeupdate", () => updateVoiceProgress(index));
         audio.addEventListener("durationchange", () => updateVoiceProgress(index));
-        audio.addEventListener("ended", () => setVoicePlaying(index, false));
+        audio.addEventListener("play", () => setVoicePlaying(index, true));
+        audio.addEventListener("pause", () => setVoicePlaying(index, false));
+        audio.addEventListener("ended", () => {
+          setVoicePlaying(index, false);
+          updateVoiceProgress(index);
+        });
         audio.addEventListener("error", () => {
           const bar = voiceBars.get(index);
           if (bar) {
             const time = bar.querySelector(".voice-time");
-            if (time) time.textContent = "可替换音频";
+            if (time) time.textContent = "音频未找到";
           }
         });
+
         return audio;
       });
     }
@@ -1258,17 +1272,23 @@
     async function unlockAudio() {
       if (audioUnlocked) return;
       audioUnlocked = true;
-      for (const audio of voiceAudios) {
+
+      // 手机浏览器对“延迟 15 秒后自动播放”很严格：
+      // 这里在点击启动按钮的同一次手势里，同时尝试解锁三个音频。
+      await Promise.allSettled(voiceAudios.map(async audio => {
         try {
           audio.muted = true;
+          audio.volume = 0;
           await audio.play();
           audio.pause();
           audio.currentTime = 0;
-          audio.muted = false;
         } catch (err) {
+          // 解锁失败不影响页面；语音条会提示“点我播放”。
+        } finally {
           audio.muted = false;
+          audio.volume = 1;
         }
-      }
+      }));
     }
 
     function formatTime(value) {
@@ -1348,13 +1368,31 @@
     async function playVoice(index) {
       const audio = voiceAudios[index];
       if (!audio) return;
+
       stopOtherVoices(index);
+
       try {
+        audio.muted = false;
+        audio.volume = 1;
+
+        if (audio.ended || audio.currentTime > 0.05) {
+          audio.currentTime = 0;
+        }
+
         await audio.play();
+
         currentVoiceIndex = index;
         setVoicePlaying(index, true);
       } catch (err) {
         setVoicePlaying(index, false);
+
+        const bar = voiceBars.get(index);
+        if (bar) {
+          const time = bar.querySelector(".voice-time");
+          if (time) time.textContent = "点我播放";
+        }
+
+        console.warn("浏览器拦截了自动播放，请手动点击语音条播放：", err);
       }
     }
 
@@ -1505,7 +1543,9 @@
 
     resize();
     createDecor();
-    document.getElementById("startButton").addEventListener("click", startExperience, { passive: true });
+    const startButton = document.getElementById("startButton");
+    startButton.addEventListener("pointerdown", startExperience, { passive: true });
+    startButton.addEventListener("click", startExperience, { passive: true });
   </script>
 </body>
 </html>
